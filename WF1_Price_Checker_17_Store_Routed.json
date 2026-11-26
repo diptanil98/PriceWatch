@@ -1,0 +1,1817 @@
+{
+  "name": "WF1 - Price Checker (fixed) copy",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const payload = $input.first().json.data;\n\nif (!Array.isArray(payload?.products)) {\n  throw new Error(\"The due-products response did not contain data.products\");\n}\n\nreturn payload.products.flatMap((product) =>\n  (product.sources ?? []).map((source) => ({\n    json: {\n      productId: product.productId,\n      productName: product.name,\n      userId: product.userId,\n      targetPrice: product.targetPrice,\n      checkFrequencyHours: product.checkFrequencyHours,\n      sourceId: source.sourceId,\n      store: source.store,\n      url: source.url,\n    },\n  })),\n);"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1376,
+        752
+      ],
+      "id": "e380faec-bd91-433b-9736-93033cffcf76",
+      "name": "Flatten Sources"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -1824,
+        752
+      ],
+      "id": "5dfc36f2-b10e-4cbe-afb4-2c4e85d14827",
+      "name": "Schedule Trigger1"
+    },
+    {
+      "parameters": {
+        "url": "http://host.docker.internal:3000/api/internal/products/due",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "dcea0db0d7d28d5618cdaf8cd12be1a643bb0470c1800a9ae08700aad530cac1"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -1600,
+        752
+      ],
+      "id": "58c45f36-3dc6-4a6b-8471-e741ef0f1fec",
+      "name": "HTTP Request3"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -1152,
+        752
+      ],
+      "id": "7536bd15-438f-4802-af2e-4fd659cc24ac",
+      "name": "Loop Over Items1"
+    },
+    {
+      "parameters": {
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": []
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "pageHtml"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -896,
+        752
+      ],
+      "id": "7f1ab757-7156-429e-ae9d-6725d7c807bd",
+      "name": "HTTP Request4",
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "extractHtmlContent",
+        "dataPropertyName": "pageHtml",
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "span.apex-pricetopay-value .a-price-whole",
+              "key": "amazonPrice",
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1.2,
+      "position": [
+        -320,
+        -528
+      ],
+      "id": "0b9a15a4-c261-4274-8a29-505b05236744",
+      "name": "HTML1",
+      "notes": "Amazon uses its existing selector. Structured metadata is also checked."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const source = $(\"Flatten Sources\").item.json;\nconst candidates = [];\nfunction parsePrice(value) {\n  if (typeof value === \"number\") return Number.isFinite(value) && value > 0 ? value : null;\n  const match = String(value ?? \"\").match(/\\d[\\d,]*(?:\\.\\d+)?/);\n  if (!match) return null;\n  const number = Number(match[0].replaceAll(\",\", \"\"));\n  return Number.isFinite(number) && number > 0 ? number : null;\n}\nfunction walkJsonLd(value) {\n  if (Array.isArray(value)) { for (const child of value) walkJsonLd(child); return; }\n  if (!value || typeof value !== \"object\") return;\n  const types = Array.isArray(value[\"@type\"]) ? value[\"@type\"] : [value[\"@type\"]];\n  if (types.some((type) => [\"Product\", \"ProductGroup\"].includes(String(type)))) {\n    const offers = Array.isArray(value.offers) ? value.offers : [value.offers];\n    for (const offer of offers) {\n      if (!offer || typeof offer !== \"object\") continue;\n      const currency = String(offer.priceCurrency ?? offer.priceSpecification?.priceCurrency ?? \"INR\").toUpperCase();\n      const price = currency === \"INR\" ? parsePrice(offer.price ?? offer.lowPrice ?? offer.priceSpecification?.price) : null;\n      if (price) candidates.push({ price, source: \"product-jsonld\", title: value.name ?? null });\n    }\n  }\n  for (const [key, child] of Object.entries(value)) if (key !== \"offers\") walkJsonLd(child);\n}\nfor (const rawScript of (Array.isArray($json.jsonLd) ? $json.jsonLd : [$json.jsonLd])) {\n  if (typeof rawScript !== \"string\") continue;\n  try { walkJsonLd(JSON.parse(rawScript.trim())); } catch {}\n}\nfor (const raw of (Array.isArray($json.metaPrice) ? $json.metaPrice : [$json.metaPrice])) {\n  const price = parsePrice(raw); if (price) candidates.push({ price, source: \"price-meta\", title: null });\n}\nfor (const raw of (Array.isArray($json.itempropPrice) ? $json.itempropPrice : [$json.itempropPrice])) {\n  const price = parsePrice(raw); if (price) candidates.push({ price, source: \"itemprop-price\", title: null });\n}\nfor (const raw of (Array.isArray($json.amazonPrice) ? $json.amazonPrice : [$json.amazonPrice])) {\n  const price = parsePrice(raw); if (price) candidates.push({ price, source: \"amazon-selector\", title: null });\n}\nconst best = candidates[0] ?? null;\nreturn { json: { ...source, priceText: best ? String(best.price) : null, price: best?.price ?? null, extractionMethod: best?.source ?? \"no-structured-price-found\", extractedProductTitle: best?.title ?? null } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        752
+      ],
+      "id": "0a760e34-e1de-4ed8-93bb-6d1fdf57ff07",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "rightValue": 0,
+              "operator": {
+                "operation": "gt",
+                "name": "filter.operator.gt",
+                "type": "number"
+              },
+              "leftValue": "={{ Number($json.price) }}",
+              "id": "price-must-be-positive"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -224,
+        752
+      ],
+      "id": "9059db29-f0d9-4ead-b906-79c1c111dd09",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:3000/api/internal/price-update",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "dcea0db0d7d28d5618cdaf8cd12be1a643bb0470c1800a9ae08700aad530cac1"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { productId: $json.productId, sourceId: $json.sourceId, price: Number($json.price) } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        0,
+        656
+      ],
+      "id": "51d174bf-3633-484d-9d15-3d7bc8dbb2c0",
+      "name": "HTTP Request5"
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        848
+      ],
+      "id": "53eca5b4-145e-42e2-9677-a9a06c10b38d",
+      "name": "Wait1",
+      "webhookId": "2476f007-e31f-4516-ae64-04d19e5c147c"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c6de0b37-c92d-4944-9ea4-e262f91f3ba1",
+              "leftValue": "={{ $json.data.alertTriggered }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        224,
+        672
+      ],
+      "id": "cfc32f19-ba16-4de6-bc2f-7eb350f53fcd",
+      "name": "If2"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "Aphv46YVpff6wmBB",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/Aphv46YVpff6wmBB",
+          "cachedResultName": "My workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        448,
+        672
+      ],
+      "id": "45ed9357-620c-41ac-9417-9cfe53d39962",
+      "name": "Call 'My workflow'"
+    },
+    {
+      "position": [
+        -320,
+        -368
+      ],
+      "notes": "Generic structured-price extraction for Flipkart. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Flipkart",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "6ec01220-7f4d-4de8-991c-a23b4316e041"
+    },
+    {
+      "position": [
+        -320,
+        -208
+      ],
+      "notes": "Generic structured-price extraction for Meesho. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Meesho",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "6d7dd516-c95d-433b-9455-2c12c16b7cd6"
+    },
+    {
+      "position": [
+        -320,
+        -48
+      ],
+      "notes": "Generic structured-price extraction for JioMart. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - JioMart",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "27afa773-0422-45d7-b7c5-bb6ae9661e13"
+    },
+    {
+      "position": [
+        -320,
+        112
+      ],
+      "notes": "Generic structured-price extraction for Snapdeal. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Snapdeal",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "8cbd1d14-8fde-4a0b-919d-50d259060a73"
+    },
+    {
+      "position": [
+        -320,
+        272
+      ],
+      "notes": "Generic structured-price extraction for Shopsy. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Shopsy",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "e35f6751-1472-453c-949b-89d4d6e10ced"
+    },
+    {
+      "position": [
+        -320,
+        432
+      ],
+      "notes": "Generic structured-price extraction for Tata CLiQ. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Tata CLiQ",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "4731ee90-3d8e-41a1-8fa9-345d37d90fbb"
+    },
+    {
+      "position": [
+        -320,
+        592
+      ],
+      "notes": "Generic structured-price extraction for ShopClues. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - ShopClues",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "248d2296-7b9f-4050-9924-5874c5d97d18"
+    },
+    {
+      "position": [
+        -320,
+        752
+      ],
+      "notes": "Generic structured-price extraction for Paytm Mall. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Paytm Mall",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "64979c6e-d176-416c-b852-5069cd29c66d"
+    },
+    {
+      "position": [
+        -320,
+        912
+      ],
+      "notes": "Generic structured-price extraction for BigBasket. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - BigBasket",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "95c17e55-840e-4fe6-b0fc-4f249d7b9bd7"
+    },
+    {
+      "position": [
+        -320,
+        1072
+      ],
+      "notes": "Generic structured-price extraction for eBay India. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - eBay India",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "247c2ce0-fbc5-4f3c-9e5b-7b3604dc8473"
+    },
+    {
+      "position": [
+        -320,
+        1232
+      ],
+      "notes": "Generic structured-price extraction for Udaan. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Udaan",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "0222f5eb-af19-4d40-a42d-e57ca335d2e8"
+    },
+    {
+      "position": [
+        -320,
+        1392
+      ],
+      "notes": "Generic structured-price extraction for IndiaMART. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - IndiaMART",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "7afaad46-5127-4c11-a0a2-ccf826200b2c"
+    },
+    {
+      "position": [
+        -320,
+        1552
+      ],
+      "notes": "Generic structured-price extraction for Moglix. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Moglix",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "7178d78c-d4fa-4b3f-be3d-24fe1a444805"
+    },
+    {
+      "position": [
+        -320,
+        1712
+      ],
+      "notes": "Generic structured-price extraction for IndustryBuying. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - IndustryBuying",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "c772e040-3958-42b5-8b62-82671b8ce5f2"
+    },
+    {
+      "position": [
+        -320,
+        1872
+      ],
+      "notes": "Generic structured-price extraction for Metro Wholesale. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Metro Wholesale",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "9299990f-d6b2-474d-b095-e7be5eea230f"
+    },
+    {
+      "position": [
+        -320,
+        2032
+      ],
+      "notes": "Generic structured-price extraction for Reliance Digital. If empty, inspect this store response and add a verified selector.",
+      "type": "n8n-nodes-base.html",
+      "name": "HTML - Reliance Digital",
+      "typeVersion": 1.2,
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "cssSelector": "meta[property=\"product:price:amount\"], meta[property=\"og:price:amount\"], meta[itemprop=\"price\"]",
+              "key": "metaPrice",
+              "attribute": "content",
+              "returnArray": true,
+              "returnValue": "attribute"
+            },
+            {
+              "cssSelector": "[itemprop=\"price\"]",
+              "key": "itempropPrice",
+              "returnArray": true,
+              "returnValue": "text"
+            },
+            {
+              "cssSelector": "script[type=\"application/ld+json\"]",
+              "key": "jsonLd",
+              "returnArray": true,
+              "returnValue": "text"
+            }
+          ]
+        },
+        "dataPropertyName": "pageHtml",
+        "operation": "extractHtmlContent",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "id": "78b11ea9-9020-4688-9c9d-0784305a6636"
+    },
+    {
+      "position": [
+        -576,
+        752
+      ],
+      "notes": "Routes each fetched source by original URL domain across the 17 configured stores.",
+      "type": "n8n-nodes-base.switch",
+      "name": "Route Store (17)",
+      "typeVersion": 3.2,
+      "parameters": {
+        "options": {
+          "fallbackOutput": "extra"
+        },
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "f0bd6c39-5edc-44e2-a998-e3b0a21a61ed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "amazon.in",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Amazon India",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "90949ad9-1b62-40f4-be74-d92e7511c5d9",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "flipkart.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Flipkart",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "e4aaeb41-e4ee-48bc-9a7e-3692570010d7",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "meesho.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Meesho",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "7653dcda-17b7-48d9-8e31-01d3cd9d1594",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "jiomart.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "JioMart",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "d4aca72e-fc3e-4599-b4f8-8b3b0c7a3af2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "snapdeal.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Snapdeal",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "ed6a6d05-c28d-4509-9595-1c7a6b6d4b9f",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "shopsy.in",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Shopsy",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "db7985ad-1e09-4f60-9db7-6c1c5de8ad2e",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "tatacliq.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Tata CLiQ",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "91ae00a2-ba44-4c82-bb42-c3377c27f624",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "shopclues.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "ShopClues",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "d98e7e74-be3b-45e9-ad0e-a1973d418dbe",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "paytmmall.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Paytm Mall",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "ffc5a735-939f-4da3-b9cd-6526aad6305e",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "bigbasket.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "BigBasket",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "or",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "a0d974bb-3afc-4599-95c9-f06bbc51502c",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "ebay.in",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  },
+                  {
+                    "id": "3eb51bd1-eddd-4ad8-b208-b281d36e32d0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "ebay.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "eBay India",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "9dc9a802-0b5a-4a94-b663-3f7796ef4019",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "udaan.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Udaan",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "e67742d7-2695-4e2d-8dde-fa06c67e5318",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "indiamart.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "IndiaMART",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "d89abfbb-cc3c-47ad-97b4-5c26201b166b",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "moglix.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Moglix",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "ae617800-08b0-41d2-b645-8f0e082c424c",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "industrybuying.com",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "IndustryBuying",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "279052f0-d2c5-41d9-b4bc-1b3132139a31",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "metro.co.in",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Metro Wholesale",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "options": {
+                  "version": 2,
+                  "caseSensitive": false,
+                  "typeValidation": "strict",
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "id": "473774bf-31fd-4ff1-b079-77b635ea2cc7",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "reliancedigital.in",
+                    "leftValue": "={{ $(\"Flatten Sources\").item.json.url }}"
+                  }
+                ]
+              },
+              "outputKey": "Reliance Digital",
+              "renameOutput": true
+            }
+          ]
+        }
+      },
+      "onError": null,
+      "id": "842d48fa-c416-487f-9a20-2e3826a59059"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Flatten Sources": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request3": {
+      "main": [
+        [
+          {
+            "node": "Flatten Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items1": {
+      "main": [
+        [],
+        [
+          {
+            "node": "HTTP Request4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request4": {
+      "main": [
+        [
+          {
+            "node": "Route Store (17)",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "Wait1",
+            "index": 0,
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request5",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request5": {
+      "main": [
+        [
+          {
+            "node": "If2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait1": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If2": {
+      "main": [
+        [
+          {
+            "node": "Call 'My workflow'",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'My workflow'": {
+      "main": [
+        [
+          {
+            "node": "Wait1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Store (17)": {
+      "main": [
+        [
+          {
+            "node": "HTML1",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Flipkart",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Meesho",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - JioMart",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Snapdeal",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Shopsy",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Tata CLiQ",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - ShopClues",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Paytm Mall",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - BigBasket",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - eBay India",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Udaan",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - IndiaMART",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Moglix",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - IndustryBuying",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Metro Wholesale",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "HTML - Reliance Digital",
+            "index": 0,
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "node": "Wait1",
+            "index": 0,
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "HTML1": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Flipkart": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Meesho": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - JioMart": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Snapdeal": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Shopsy": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Tata CLiQ": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - ShopClues": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Paytm Mall": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - BigBasket": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - eBay India": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Udaan": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - IndiaMART": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Moglix": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - IndustryBuying": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Metro Wholesale": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    },
+    "HTML - Reliance Digital": {
+      "main": [
+        {
+          "node": "Code in JavaScript",
+          "index": 0,
+          "type": "main"
+        }
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "952b8ffa-14d8-4830-a2f9-63cc6a679234",
+  "meta": {
+    "instanceId": "5fbeef1d62835b6555cbf65694ffafb022ec670374c84c5e968235b73d370cf4"
+  },
+  "nodeGroups": [],
+  "id": "Sv38yMTZbtVShz2c",
+  "tags": []
+}

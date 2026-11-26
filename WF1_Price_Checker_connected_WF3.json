@@ -1,0 +1,440 @@
+{
+  "name": "WF1 - Price Checker (fixed)",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const payload = $input.first().json.data;\n\nif (!Array.isArray(payload?.products)) {\n  throw new Error(\"The due-products response did not contain data.products\");\n}\n\nreturn payload.products.flatMap((product) =>\n  (product.sources ?? []).map((source) => ({\n    json: {\n      productId: product.productId,\n      productName: product.name,\n      userId: product.userId,\n      targetPrice: product.targetPrice,\n      checkFrequencyHours: product.checkFrequencyHours,\n      sourceId: source.sourceId,\n      store: source.store,\n      url: source.url,\n    },\n  })),\n);"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -992,
+        480
+      ],
+      "id": "4fad7b11-24bf-4208-9abd-c2ab5dc0c1af",
+      "name": "Flatten Sources"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -1440,
+        480
+      ],
+      "id": "c33c143e-ccf6-4535-b217-7a380a73ec63",
+      "name": "Schedule Trigger1"
+    },
+    {
+      "parameters": {
+        "url": "http://host.docker.internal:3000/api/internal/products/due",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -1216,
+        480
+      ],
+      "id": "2d17c20e-d04f-4d07-894b-f564d388cad5",
+      "name": "HTTP Request3"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -768,
+        480
+      ],
+      "id": "aae3e870-473f-440b-a002-200edaead70d",
+      "name": "Loop Over Items1"
+    },
+    {
+      "parameters": {
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "pageHtml"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -512,
+        480
+      ],
+      "id": "9b4f51a3-c348-4200-b5ee-86aeeb00dd8d",
+      "name": "HTTP Request4",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "extractHtmlContent",
+        "dataPropertyName": "pageHtml",
+        "extractionValues": {
+          "values": [
+            {
+              "key": "priceText",
+              "cssSelector": ".a-price .a-offscreen"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1.2,
+      "position": [
+        -288,
+        480
+      ],
+      "id": "955d43c1-e687-43fc-9cab-266305fdd110",
+      "name": "HTML1"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const source = $(\"Flatten Sources\").item.json;\nconst extracted = $json.priceText;\nconst rawText = Array.isArray(extracted) ? extracted[0] : extracted;\nconst match = String(rawText ?? \"\").match(/\\d[\\d,]*(?:\\.\\d+)?/);\nconst parsed = match ? Number(match[0].replaceAll(\",\", \"\")) : null;\nconst price = Number.isFinite(parsed) && parsed > 0 ? parsed : null;\n\nreturn {\n  json: {\n    ...source,\n    priceText: rawText ?? null,\n    price,\n  },\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -64,
+        480
+      ],
+      "id": "f0ca6a45-b741-4d58-a02a-850e32aa50ef",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "rightValue": 0,
+              "operator": {
+                "operation": "gt",
+                "name": "filter.operator.gt",
+                "type": "number"
+              },
+              "leftValue": "={{ Number($json.price) }}",
+              "id": "price-must-be-positive"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        160,
+        480
+      ],
+      "id": "ba2fec73-fa0c-4abe-8e7e-3e5925210a8d",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:3000/api/internal/price-update",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": ""
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { productId: $json.productId, sourceId: $json.sourceId, price: Number($json.price) } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        384,
+        480
+      ],
+      "id": "634668ef-778e-4836-97e6-89bc3eff314b",
+      "name": "HTTP Request5"
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        384,
+        576
+      ],
+      "id": "58551be8-3768-4b77-b016-2a93a6916079",
+      "name": "Wait1",
+      "webhookId": "03c0818b-d823-4785-b2b5-1e375b00f16d"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "alert-triggered-is-true",
+              "leftValue": "={{ $json.data.alertTriggered }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        608,
+        480
+      ],
+      "id": "a4a480c3-96dd-42d7-aed5-4bbd2f070bc5",
+      "name": "Alert Triggered?"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SELECT_WF3_IN_N8N",
+          "mode": "list",
+          "cachedResultName": "WF3 - Alert Dispatcher"
+        },
+        "workflowInputs": {
+          "mappingMode": "passthrough",
+          "value": {}
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        832,
+        384
+      ],
+      "id": "19baf320-7246-4abe-9c98-21561425c1a6",
+      "name": "Call WF3 - Alert Dispatcher"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Flatten Sources": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request3": {
+      "main": [
+        [
+          {
+            "node": "Flatten Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items1": {
+      "main": [
+        [],
+        [
+          {
+            "node": "HTTP Request4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request4": {
+      "main": [
+        [
+          {
+            "node": "HTML1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request5",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request5": {
+      "main": [
+        [
+          {
+            "node": "Alert Triggered?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait1": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Triggered?": {
+      "main": [
+        [
+          {
+            "node": "Call WF3 - Alert Dispatcher",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF3 - Alert Dispatcher": {
+      "main": [
+        [
+          {
+            "node": "Wait1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "9cae4029-f24b-484c-b088-f21a3bb8b7c6",
+  "meta": {
+    "instanceId": "5fbeef1d62835b6555cbf65694ffafb022ec670374c84c5e968235b73d370cf4"
+  },
+  "nodeGroups": [],
+  "id": "C0Hw1YX2F2GN3a7P",
+  "tags": []
+}
