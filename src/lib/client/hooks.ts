@@ -144,6 +144,13 @@ export function useToggleProduct() {
   });
 }
 
+export function useCheckProductNow() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<{ status: "started"; productId: string }>(`/api/products/${id}/check-now`, { method: "POST" }),
+  });
+}
+
 export function useAddSource(id: string) {
   const invalidate = useInvalidate();
   return useMutation({

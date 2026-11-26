@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Pause, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
 import { PriceChart } from "@/components/charts/PriceChart";
 import { AlertSettingsCard } from "@/components/product/AlertSettingsCard";
 import { AlertTimeline } from "@/components/product/AlertTimeline";
@@ -19,7 +19,7 @@ import { Card, ErrorState, Skeleton } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { ClientApiError } from "@/lib/client/api";
-import { useDeleteProduct, useProduct, useToggleProduct } from "@/lib/client/hooks";
+import { useCheckProductNow, useDeleteProduct, useProduct, useToggleProduct } from "@/lib/client/hooks";
 import { formatINR, timeAgo } from "@/lib/utils/format";
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
@@ -37,6 +37,7 @@ export function ProductDetailView({ id }: { id: string }) {
   const toast = useToast();
   const { data, isLoading, isError, error, refetch } = useProduct(id);
   const toggle = useToggleProduct();
+  const checkNow = useCheckProductNow();
   const del = useDeleteProduct();
   const [editOpen, setEditOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
@@ -120,6 +121,22 @@ export function ProductDetailView({ id }: { id: string }) {
             Buy on {best.store} {best.currentPrice !== null && `(${formatINR(best.currentPrice)})`} <ArrowUpRight className="size-4" aria-hidden />
           </a>
         )}
+        <Button
+          variant="secondary"
+          loading={checkNow.isPending}
+          disabled={p.sources.length === 0}
+          onClick={() =>
+            checkNow.mutate(p.id, {
+              onSuccess: () => {
+                toast.success("Price check started for this product");
+                window.setTimeout(() => void refetch(), 30_000);
+              },
+              onError: (e) => toast.error(e.message),
+            })
+          }
+        >
+          <RefreshCw className="size-4" aria-hidden /> Check prices now
+        </Button>
         <Button
           variant="secondary"
           loading={toggle.isPending}

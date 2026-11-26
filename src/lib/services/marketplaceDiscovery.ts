@@ -100,6 +100,35 @@ function titleMatchScore(query: string, title: string): number {
   return overlap / wanted.length;
 }
 
+/**
+ * Similar titles are not enough when the product has a known model number.
+ * Require the model's letter/number signature (for example, Go 3 -> go3) in
+ * the retailer title so a nearby model such as Go 2 cannot become an offer.
+ */
+function hasRequiredModel(model: string | null | undefined, title: string): boolean {
+  if (!model?.trim()) return true;
+  const parts = model.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
+  const compactTitle = title.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const signatures = new Set<string>();
+
+  for (let index = 0; index < parts.length; index++) {
+    if (!/^\d+$/.test(parts[index])) continue;
+    const previous = parts[index - 1];
+    if (previous && /^[a-z]+$/.test(previous)) {
+      // Retailer titles often prepend the brand to a model (JBL Go 3), so
+      // accept the model word plus number as well as the full model string.
+      for (let length = 2; length <= previous.length; length++) {
+        signatures.add(`${previous.slice(-length)}${parts[index]}`);
+      }
+    } else {
+      signatures.add(parts[index]);
+    }
+  }
+
+  if (signatures.size === 0) return true;
+  return [...signatures].some((signature) => compactTitle.includes(signature));
+}
+
 function compactProductQuery(title: string, sourceTitle: string | null): string {
   const words = tokens(title);
   const identifiers = words.filter((word) => /\d/.test(word) && word.length >= 3).slice(0, 5);
@@ -350,12 +379,17 @@ function extractOrganicListings(
   results: OrganicResult[],
   productName: string,
   sourceTitle: string | null,
+  requiredModel: string | null,
 ): DiscoveredListing[] {
   const byHost = new Map<string, DiscoveredListing>();
   const threshold = tokens(productName).length >= 3 ? 0.45 : 0.5;
   for (const result of results) {
     const resultText = `${result.title ?? ""} ${result.snippet ?? ""}`;
-    if (!result.title || productTitleScore(productName, sourceTitle, resultText) < threshold) continue;
+    if (
+      !result.title ||
+      !hasRequiredModel(requiredModel, resultText) ||
+      productTitleScore(productName, sourceTitle, resultText) < threshold
+    ) continue;
     const safeUrl = result.link ? sanitizeUrl(result.link) : null;
     const marketplace = safeUrl ? getMarketplaceForUrl(safeUrl) : null;
     const host = safeUrl ? hostKey(safeUrl) : null;
@@ -380,6 +414,7 @@ export async function discoverMarketplaceSources(product: IProduct): Promise<Dis
     ? await amazonProductTitle(originalSource.url)
     : null;
   const searchTitle = canonicalTitle || product.name;
+  const requiredModel = product.model?.trim() || null;
   const explicitIdentity = [product.brand, product.model, product.variant].filter(Boolean).join(" ");
   // Keep matching anchored to the short identity when the user has one; a long
   // marketing title otherwise penalizes valid retailer titles that omit specs.
@@ -400,13 +435,16 @@ export async function discoverMarketplaceSources(product: IProduct): Promise<Dis
   } catch {
     // Shopping and Google Product results can still provide usable links.
   }
-  const organicListings = extractOrganicListings(webSearch.organic_results ?? [], matchTitle, sourceTitle);
+  const organicListings = extractOrganicListings(webSearch.organic_results ?? [], matchTitle, sourceTitle, requiredModel);
   const organicMatchedTitle = webSearch.organic_results?.find((item) =>
-    item.title && productTitleScore(matchTitle, sourceTitle, `${item.title} ${item.snippet ?? ""}`) >=
+    item.title && hasRequiredModel(requiredModel, `${item.title} ${item.snippet ?? ""}`) &&
+    productTitleScore(matchTitle, sourceTitle, `${item.title} ${item.snippet ?? ""}`) >=
       (nameIsSpecific ? 0.45 : 0.5),
   )?.title ?? null;
   const ranked = (search.shopping_results ?? [])
-    .filter((item): item is ShoppingResult & { product_id: string; title: string } => Boolean(item.product_id && item.title))
+    .filter((item): item is ShoppingResult & { product_id: string; title: string } =>
+      Boolean(item.product_id && item.title && hasRequiredModel(requiredModel, item.title)),
+    )
     .map((item) => ({ ...item, score: productTitleScore(matchTitle, sourceTitle, item.title) }))
     .sort((a, b) => b.score - a.score);
   const candidates = ranked.filter((item) => item.score >= (nameIsSpecific ? 0.45 : 0.5)).slice(0, 3);
@@ -416,7 +454,8 @@ export async function discoverMarketplaceSources(product: IProduct): Promise<Dis
   // that endpoint may omit stores even when Shopping has valid offers.
   const directOffers = extractOffers(
     (search.shopping_results ?? [])
-      .filter((item) => item.title && productTitleScore(matchTitle, sourceTitle, item.title) >= (nameIsSpecific ? 0.45 : 0.5))
+      .filter((item) => item.title && hasRequiredModel(requiredModel, item.title) &&
+        productTitleScore(matchTitle, sourceTitle, item.title) >= (nameIsSpecific ? 0.45 : 0.5))
       .map((item) => ({
         name: item.source,
         title: item.title,
@@ -459,7 +498,7 @@ export async function discoverMarketplaceSources(product: IProduct): Promise<Dis
     }),
   );
   const targetedOrganicListings = targetedResponses.flatMap((response) =>
-    extractOrganicListings(response.organic_results ?? [], matchTitle, sourceTitle),
+    extractOrganicListings(response.organic_results ?? [], matchTitle, sourceTitle, requiredModel),
   );
   const allOrganicListings = [...organicListings, ...targetedOrganicListings];
 

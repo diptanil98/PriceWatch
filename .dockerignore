@@ -1,0 +1,15 @@
+node_modules
+.next
+.git
+.github
+.idea
+.vscode
+coverage
+out
+dist
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.env*
+WF*.json

@@ -1371,6 +1371,49 @@
       },
       "onError": null,
       "id": "842d48fa-c416-487f-9a20-2e3826a59059"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pricewatch/product-check",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -2048,
+        400
+      ],
+      "id": "02184ec4-94c0-42e7-b8a8-619abd3fcff0",
+      "name": "On-demand Product Check",
+      "notes": "Select an HTTP Header Auth credential with x-pricewatch-webhook-secret before publishing.",
+      "webhookId": "1f787c80-4451-4259-825f-cc70d137c3a5"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://host.docker.internal:3000/api/internal/products/' + $json.body.productId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "dcea0db0d7d28d5618cdaf8cd12be1a643bb0470c1800a9ae08700aad530cac1"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -1824,
+        400
+      ],
+      "id": "a7fe13b9-1dc2-470a-aa9d-43ab7b58b528",
+      "name": "Get Requested Product Sources",
+      "notes": "Fetches only the product ID provided to the authenticated app webhook."
     }
   ],
   "pinData": {},
@@ -1799,6 +1842,28 @@
           "index": 0,
           "type": "main"
         }
+      ]
+    },
+    "On-demand Product Check": {
+      "main": [
+        [
+          {
+            "node": "Get Requested Product Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Requested Product Sources": {
+      "main": [
+        [
+          {
+            "node": "Flatten Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     }
   },
