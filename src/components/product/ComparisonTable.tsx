@@ -13,6 +13,30 @@ import { formatINR, timeAgo } from "@/lib/utils/format";
 import { sanitizeUrl } from "@/lib/utils/url";
 import type { ProductDTO } from "@/types";
 
+const statusLabel: Record<string, string> = {
+  pending: "Waiting for first check",
+  checking: "Checking",
+  updated: "Updated",
+  blocked_403: "Blocked (403)",
+  rate_limited_429: "Rate limited (429)",
+  network_unreachable: "Network error",
+  timeout: "Timed out",
+  price_not_found: "Price unavailable",
+  unsupported_store: "Unsupported store",
+  store_error: "Store error",
+};
+
+function remainingTime(input: string | null): string {
+  if (!input) return "Not scheduled";
+  const ms = new Date(input).getTime() - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return "Due now";
+  const minutes = Math.ceil(ms / 60_000);
+  if (minutes < 60) return `in ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return `in ${hours}h${rest ? ` ${rest}m` : ""}`;
+}
+
 export function ComparisonTable({ product, bestSourceId }: { product: ProductDTO; bestSourceId: string | null }) {
   const toast = useToast();
   const add = useAddSource(product.id);
@@ -75,7 +99,7 @@ export function ComparisonTable({ product, bestSourceId }: { product: ProductDTO
               <th scope="col" className="py-2 font-bold">STORE</th>
               <th scope="col" className="py-2 font-bold">CURRENT PRICE</th>
               <th scope="col" className="py-2 font-bold">DIFF VS BEST</th>
-              <th scope="col" className="py-2 font-bold">LAST CHECKED</th>
+              <th scope="col" className="py-2 font-bold">CHECK STATUS</th>
               <th scope="col" className="py-2 text-right font-bold">ACTION</th>
             </tr>
           </thead>
@@ -95,7 +119,24 @@ export function ComparisonTable({ product, bestSourceId }: { product: ProductDTO
                   <td className="text-muted py-3">
                     {diff === null ? "n/a" : diff === 0 ? "-" : `+${formatINR(diff)} (+${((diff / (best ?? 1)) * 100).toFixed(1)}%)`}
                   </td>
-                  <td className="text-muted py-3">{timeAgo(s.lastCheckedAt)}</td>
+                  <td className="py-3">
+                    <div className="flex flex-col items-start gap-1">
+                      <Badge tone={s.checkStatus === "failed" ? "danger" : s.checkStatus === "updated" ? "success" : "neutral"}>
+                        {s.checkStatus === "failed"
+                          ? statusLabel[s.lastErrorCode ?? ""] ?? "Check failed"
+                          : statusLabel[s.checkStatus] ?? "Waiting for first check"}
+                      </Badge>
+                      <span className="text-muted text-xs" title={s.lastAttemptAt ? new Date(s.lastAttemptAt).toLocaleString() : undefined}>
+                        Last attempt: {timeAgo(s.lastAttemptAt)}
+                      </span>
+                      <span className="text-muted text-xs" title={s.nextCheckAt ? new Date(s.nextCheckAt).toLocaleString() : undefined}>
+                        Next retry: {remainingTime(s.nextCheckAt)}
+                      </span>
+                      {s.checkStatus === "failed" && s.lastErrorMessage && (
+                        <span className="text-danger max-w-56 text-xs" title={s.lastErrorMessage}>{s.lastErrorMessage}</span>
+                      )}
+                    </div>
+                  </td>
                   <td className="py-3 text-right">
                     <div className="flex justify-end gap-1">
                       <a

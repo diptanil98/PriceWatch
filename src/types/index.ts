@@ -8,6 +8,7 @@ export const CHANNELS = ["telegram", "email", "discord"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 export type ProductStatus = "active" | "paused";
+export type SourceCheckStatus = "pending" | "checking" | "updated" | "failed";
 export type Plan = "free" | "premium";
 export type Verdict = "Good Deal" | "Wait" | "Overpriced";
 export type Confidence = "low" | "medium" | "high";
@@ -35,7 +36,13 @@ export interface SourceDTO {
   store: Store;
   url: string;
   currentPrice: number | null;
+  checkStatus: SourceCheckStatus;
+  lastAttemptAt: string | null;
   lastCheckedAt: string | null;
+  nextCheckAt: string | null;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+  lastErrorStatus: number | null;
 }
 
 export interface ProductDTO {

@@ -31,6 +31,22 @@ export const priceUpdateSchema = z.object({
   price: z.number().positive(),
 });
 
+export const priceCheckFailureSchema = z.object({
+  productId: z.string().min(1),
+  sourceId: z.string().min(1),
+  errorCode: z.enum([
+    "blocked_403",
+    "rate_limited_429",
+    "network_unreachable",
+    "timeout",
+    "price_not_found",
+    "unsupported_store",
+    "store_error",
+  ]),
+  errorMessage: z.string().trim().min(1).max(240),
+  errorStatus: z.number().int().min(400).max(599).optional(),
+});
+
 export const telegramLinkSchema = z.object({
   code: z.string().trim().toUpperCase().length(6),
   chatId: z.union([z.string().min(1), z.number()]).transform(String),

@@ -4,6 +4,7 @@ import { requireInternalKey } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { Product, type IProduct } from "@/models/Product";
 import { ProductSource, type IProductSource } from "@/models/ProductSource";
+import { markProductCheckStarted } from "@/lib/services/priceCheckStatus";
 
 export const runtime = "nodejs";
 
@@ -16,6 +17,7 @@ export const GET = handle(async (req: NextRequest, ctx: RouteContext<{ id: strin
   const product = await Product.findById(parseObjectId(id)).lean<IProduct>();
   if (!product) throw new ApiError(404, "Product not found", "not_found");
 
+  await markProductCheckStarted(product);
   const sources = await ProductSource.find({ productId: product._id }).lean<IProductSource[]>();
   const item = {
     productId: String(product._id),

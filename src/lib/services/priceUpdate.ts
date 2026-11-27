@@ -67,10 +67,18 @@ export async function processPriceUpdate(params: {
 
   const previousBest = product.currentPrice;
   const previousLowest = product.lowestPrice;
+  const nextCheckAt = new Date(checkedAt.getTime() + product.checkFrequencyHours * HOUR_MS);
 
   await PriceHistory.create({ productId, sourceId, price, checkedAt });
   source.currentPrice = price;
   source.lastCheckedAt = checkedAt;
+  source.lastAttemptAt = checkedAt;
+  source.checkStatus = "updated";
+  source.nextCheckAt = nextCheckAt;
+  source.lastErrorCode = undefined;
+  source.lastErrorMessage = undefined;
+  source.lastErrorStatus = undefined;
+  source.consecutiveFailures = 0;
   await source.save();
 
   const sources = await ProductSource.find({ productId }).lean();
@@ -84,7 +92,7 @@ export async function processPriceUpdate(params: {
     lowestPrice: lowest,
     highestPrice: highest,
     lastCheckedAt: checkedAt,
-    nextCheckAt: new Date(checkedAt.getTime() + product.checkFrequencyHours * HOUR_MS),
+    nextCheckAt,
   };
 
   // ---- alert evaluation ----

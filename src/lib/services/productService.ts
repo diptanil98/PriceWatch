@@ -69,7 +69,13 @@ export function toSourceDTO(s: IProductSource): SourceDTO {
     store: s.store,
     url: s.url,
     currentPrice: s.currentPrice ?? null,
+    checkStatus: s.checkStatus ?? (s.currentPrice != null ? "updated" : "pending"),
+    lastAttemptAt: s.lastAttemptAt?.toISOString() ?? s.lastCheckedAt?.toISOString() ?? null,
     lastCheckedAt: s.lastCheckedAt ? s.lastCheckedAt.toISOString() : null,
+    nextCheckAt: s.nextCheckAt?.toISOString() ?? null,
+    lastErrorCode: s.lastErrorCode ?? null,
+    lastErrorMessage: s.lastErrorMessage ?? null,
+    lastErrorStatus: s.lastErrorStatus ?? null,
   };
 }
 

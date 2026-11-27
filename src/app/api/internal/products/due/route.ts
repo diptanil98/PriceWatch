@@ -4,6 +4,7 @@ import { requireInternalKey } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { Product, type IProduct } from "@/models/Product";
 import { ProductSource, type IProductSource } from "@/models/ProductSource";
+import { markProductCheckStarted } from "@/lib/services/priceCheckStatus";
 
 export const runtime = "nodejs";
 
@@ -16,6 +17,8 @@ export const GET = handle(async (req: NextRequest) => {
   })
     .limit(200)
     .lean<IProduct[]>();
+  const attemptedAt = new Date();
+  await Promise.all(due.map((product) => markProductCheckStarted(product, attemptedAt)));
   const sources = await ProductSource.find({ productId: { $in: due.map((p) => p._id) } }).lean<
     IProductSource[]
   >();
